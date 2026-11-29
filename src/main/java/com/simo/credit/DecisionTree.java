@@ -168,6 +168,22 @@ public class DecisionTree {
         return String.format("%s is %s (applicant: %s)", feature, range, fmt(value));
     }
 
+    /** The distinct cut-offs the tree uses for one feature, smallest first; empty if it never splits on it. */
+    public double[] thresholds(int feature) {
+        if (feature < 0 || feature >= featureNames().length)
+            throw new IllegalArgumentException("No feature " + feature + " in " + Arrays.toString(featureNames));
+        List<Double> found = new ArrayList<>();
+        collectThresholds(root, feature, found);
+        return found.stream().mapToDouble(Double::doubleValue).distinct().sorted().toArray();
+    }
+
+    private static void collectThresholds(Node n, int feature, List<Double> out) {
+        if (n.isLeaf()) return;
+        if (n.feature == feature) out.add(n.threshold);
+        collectThresholds(n.left, feature, out);
+        collectThresholds(n.right, feature, out);
+    }
+
     /**
      * Gini importance: each feature's share of the total impurity reduction across all splits,
      * most important first. Shares sum to 1, or are all zero if the tree never split.
@@ -355,7 +371,7 @@ public class DecisionTree {
     private static int depth(Node n) { return n.isLeaf() ? 0 : 1 + Math.max(depth(n.left), depth(n.right)); }
     private static int leaves(Node n) { return n.isLeaf() ? 1 : leaves(n.left) + leaves(n.right); }
 
-    private static String fmt(double v) {
+    static String fmt(double v) {
         if (Math.abs(v) >= 1000) return String.format("%,.0f", v);
         if (v == Math.rint(v)) return String.valueOf((long) v);
         return String.format("%.2f", v);

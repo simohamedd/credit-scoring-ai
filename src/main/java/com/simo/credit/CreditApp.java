@@ -39,6 +39,7 @@ public class CreditApp {
 
         assess(scorer, "Steady earner", new Applicant(52_000, 0.18, 9, 0, 8_000, false));
         assess(scorer, "Stretched borrower", new Applicant(24_000, 0.55, 2, 3, 15_000, false));
+        assess(scorer, "Just short", new Applicant(30_000, 0.30, 4, 0, 14_000, false));
     }
 
     private static void printPolicy(String label, CreditScorer scorer, List<Applicant> data) {
@@ -52,6 +53,11 @@ public class CreditApp {
         CreditScorer.Result r = scorer.assess(a);
         System.out.printf("%s: %s (repay chance %.0f%%)%n", label, r.outcome(), 100 * r.repayChance());
         r.reasons().forEach(reason -> System.out.println("   because " + reason));
+        if (r.outcome() != CreditScorer.Outcome.APPROVE) {
+            List<CreditScorer.Change> changes = scorer.improvements(a);
+            if (changes.isEmpty()) System.out.println("   no single change would get this approved");
+            changes.forEach(c -> System.out.println("   would be approved with " + c.describe()));
+        }
         System.out.println();
     }
 }

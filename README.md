@@ -42,6 +42,16 @@ report.get(CreditScorer.Outcome.APPROVE).repaidRate(); // how many of those real
 ```
 Every outcome appears in the report, in approve, refer, decline order; a band nobody falls into has 0 applicants and a `NaN` repayment rate. `policyReport` and `accuracy` refuse an empty list.
 
+## What would change the decision
+The rules explain why an applicant was declined or referred; `improvements` tells them what they could do about it. For each applicant detail it finds the closest value that would reach the target outcome (approval unless another is given) when only that detail changes:
+```java
+for (CreditScorer.Change c : scorer.improvements(applicant)) {
+    System.out.println(c.describe()); // "loan amount of 13,695 instead of 14,000 (repay chance 78%, APPROVE)"
+}
+scorer.improvements(applicant, CreditScorer.Outcome.REFER); // what would at least get a human to look at it
+```
+The candidates are the values just either side of each cut-off the tree uses, rounded to whole pounds, whole missed payments, tenths of a year and hundredths of debt-to-income; the loan / income cut-offs are turned back into a loan amount or an income. Each suggested value is checked by scoring the changed application, so it really gets that outcome, and changes that would make an invalid application (a negative loan, say) are skipped. A detail that cannot reach the target on its own is left out, so the list can be empty, and it always is for an applicant who already gets the target or better.
+
 ## Save and load
 Training (with cross-validation) only needs to happen once. A trained scorer, including its cut-offs, can be saved to a plain text file and loaded later:
 ```java
@@ -54,7 +64,7 @@ The loaded scorer gives the same repay chances, outcomes, explanations and featu
 ```bash
 mvn -q compile exec:java
 ```
-Prints the cross-validation scores for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and two example decisions with reasons.
+Prints the cross-validation scores for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
 
 ## Test
 ```bash
