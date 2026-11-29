@@ -6,10 +6,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** Wraps the decision tree as a lending decision: approve, refer to a human, or decline. */
 public class CreditScorer {
@@ -31,6 +33,28 @@ public class CreditScorer {
             return applicants == 0 ? Double.NaN : (double) repaid / applicants;
         }
     }
+
+    /**
+     * A change to one applicant detail that would lead to a better outcome, everything else staying the same.
+     *
+     * @param detail      the applicant detail to change, e.g. "loan amount"
+     * @param from        the applicant's current value
+     * @param to          the closest value that reaches the outcome
+     * @param repayChance the repay chance with the change
+     * @param outcome     the outcome with the change
+     */
+    public record Change(String detail, double from, double to, double repayChance, Outcome outcome) {
+        /** For example "loan amount of 9,400 instead of 15,000 (repay chance 78%, APPROVE)". */
+        public String describe() {
+            return String.format("%s of %s instead of %s (repay chance %.0f%%, %s)",
+                    detail, DecisionTree.fmt(to), DecisionTree.fmt(from), 100 * repayChance, outcome);
+        }
+    }
+
+    /** The applicant details an improvement can change, in the order they are reported. */
+    static final String[] DETAILS = {
+        "annual income", "debt-to-income", "credit history (years)", "missed payments", "loan amount"
+    };
 
     /** Default policy: approve from a 75% repay chance, refer to a human from 50%, decline below. */
     public static final double DEFAULT_APPROVE_AT = 0.75;
@@ -115,6 +139,82 @@ public class CreditScorer {
         double p = tree.predictProbability(a.features());
         Outcome o = p >= approveAt ? Outcome.APPROVE : p >= referAt ? Outcome.REFER : Outcome.DECLINE;
         return new Result(o, p, d.reasons());
+    }
+
+    /** {@link #improvements(Applicant, Outcome)} aiming for approval. */
+    public List<Change> improvements(Applicant a) {
+        return improvements(a, Outcome.APPROVE);
+    }
+
+    /**
+     * What would get this applicant to at least {@code target}: for each detail, the closest value that
+     * reaches it when only that detail changes. Candidate values sit just either side of the cut-offs the
+     * tree uses, rounded to whole pounds, whole missed payments, tenths of a year and hundredths of
+     * debt-to-income. Details that cannot reach the target on their own are left out, and the list is empty
+     * when the applicant already gets the target or better.
+     */
+    public List<Change> improvements(Applicant a, Outcome target) {
+        Objects.requireNonNull(target, "target outcome");
+        if (assess(a).outcome().compareTo(target) <= 0) return List.of();
+        double[] current = {a.annualIncome(), a.debtToIncome(), a.creditHistoryYears(), a.missedPayments(), a.loanAmount()};
+        List<Change> changes = new ArrayList<>();
+        for (int d = 0; d < DETAILS.length; d++) {
+            Change best = null;
+            for (double v : candidates(d, a)) {
+                if (v == current[d]) continue;
+                Applicant changed = withDetail(a, d, v);
+                if (changed == null) continue;
+                Result r = assess(changed);
+                if (r.outcome().compareTo(target) > 0) continue;
+                double distance = Math.abs(v - current[d]);
+                double bestDistance = best == null ? Double.POSITIVE_INFINITY : Math.abs(best.to() - current[d]);
+                if (distance < bestDistance || distance == bestDistance && r.repayChance() > best.repayChance())
+                    best = new Change(DETAILS[d], current[d], v, r.repayChance(), r.outcome());
+            }
+            if (best != null) changes.add(best);
+        }
+        return changes;
+    }
+
+    /** Values of one detail just either side of every cut-off that can move this applicant down another branch. */
+    private List<Double> candidates(int detail, Applicant a) {
+        List<Double> out = new ArrayList<>();
+        switch (detail) {
+            case 0 -> {
+                for (double t : tree.thresholds(0)) around(t, 1, out);
+                if (a.loanAmount() > 0)
+                    for (double r : tree.thresholds(4)) if (r > 0) around(a.loanAmount() / r, 1, out);
+            }
+            case 1 -> { for (double t : tree.thresholds(1)) around(t, 100, out); }
+            case 2 -> { for (double t : tree.thresholds(2)) around(t, 10, out); }
+            case 3 -> { for (double t : tree.thresholds(3)) around(t, 1, out); }
+            default -> { for (double r : tree.thresholds(4)) around(r * a.annualIncome(), 1, out); }
+        }
+        return out;
+    }
+
+    /** Adds the closest values on a grid of 1/perUnit at or below {@code t} and above it. */
+    private static void around(double t, double perUnit, List<Double> out) {
+        double k = Math.floor(t * perUnit);
+        while (k / perUnit > t) k--;
+        while ((k + 1) / perUnit <= t) k++;
+        out.add(k / perUnit);
+        out.add((k + 1) / perUnit);
+    }
+
+    /** The applicant with one detail replaced, or null if that would not be a valid application. */
+    private static Applicant withDetail(Applicant a, int detail, double v) {
+        try {
+            return switch (detail) {
+                case 0 -> new Applicant(v, a.debtToIncome(), a.creditHistoryYears(), a.missedPayments(), a.loanAmount(), a.repaid());
+                case 1 -> new Applicant(a.annualIncome(), v, a.creditHistoryYears(), a.missedPayments(), a.loanAmount(), a.repaid());
+                case 2 -> new Applicant(a.annualIncome(), a.debtToIncome(), v, a.missedPayments(), a.loanAmount(), a.repaid());
+                case 3 -> new Applicant(a.annualIncome(), a.debtToIncome(), a.creditHistoryYears(), (int) v, a.loanAmount(), a.repaid());
+                default -> new Applicant(a.annualIncome(), a.debtToIncome(), a.creditHistoryYears(), a.missedPayments(), v, a.repaid());
+            };
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
     }
 
     /**
