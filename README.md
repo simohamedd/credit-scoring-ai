@@ -15,6 +15,8 @@ Decides whether to approve a loan using a decision tree written from scratch in 
 ## Measuring the ranking
 Accuracy only checks decisions at a 50% repay chance, but the lending policy can put its cut-offs anywhere. `scorer.rocAuc(applicants)` measures how well the repay chances rank the people who repaid above those who defaulted, whatever the cut-off: 0.5 is a coin toss and 1 is perfect. `scorer.gini(applicants)` gives the same thing as the Gini coefficient (2 × AUC − 1) that credit teams usually quote. Everyone in the same leaf gets the same repay chance, so a repaid/defaulted pair with equal chances counts as half a correct ranking. Both need at least one repaid and one defaulted loan, and throw an `IllegalArgumentException` otherwise.
 
+Ranking well isn't the whole story: the lending policy compares repay chances directly with its cut-offs, so a 75% repay chance should mean about 3 in 4 people repay. `scorer.brierScore(applicants)` is the mean squared difference between each repay chance and what happened (1 for repaid, 0 for defaulted): 0 is perfect and lower is better. `scorer.brierSkillScore(applicants)` compares it with always predicting the data's overall repayment rate: 1 is perfect, 0 is no better than that, and negative is worse. The skill score needs both repaid and defaulted loans; both refuse an empty list.
+
 ## Input validation
 Applications that cannot describe a real person are rejected with an `IllegalArgumentException` instead of being scored:
 - annual income must be positive (the model uses loan / income, which is undefined at zero);
@@ -64,7 +66,7 @@ The loaded scorer gives the same repay chances, outcomes, explanations and featu
 ```bash
 mvn -q compile exec:java
 ```
-Prints the cross-validation scores for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
+Prints the cross-validation scores for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the Brier score and skill, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
 
 ## Test
 ```bash

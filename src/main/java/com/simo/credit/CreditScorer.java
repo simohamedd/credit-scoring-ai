@@ -268,6 +268,38 @@ public class CreditScorer {
         return 2 * rocAuc(data) - 1;
     }
 
+    /**
+     * Brier score of the repay chances: the mean squared difference between each repay chance and what
+     * happened (1 if repaid, 0 if defaulted). 0 is perfect; lower is better. Where {@link #rocAuc} only
+     * looks at the ordering, this checks that a 75% repay chance really means about 3 in 4 repay, which is
+     * what the approve and refer cut-offs assume.
+     *
+     * @throws IllegalArgumentException if the list is empty
+     */
+    public double brierScore(List<Applicant> data) {
+        requireData(data);
+        double total = 0;
+        for (Applicant a : data) {
+            double miss = tree.predictProbability(a.features()) - (a.repaid() ? 1 : 0);
+            total += miss * miss;
+        }
+        return total / data.size();
+    }
+
+    /**
+     * Brier skill score: 1 - Brier score / the Brier score of always predicting this data's repayment rate.
+     * 1 is perfect, 0 is no better than knowing the overall rate, and below 0 is worse than that.
+     *
+     * @throws IllegalArgumentException if the list is empty or contains only repaid or only defaulted loans
+     */
+    public double brierSkillScore(List<Applicant> data) {
+        requireData(data);
+        double rate = data.stream().filter(Applicant::repaid).count() / (double) data.size();
+        if (rate == 0 || rate == 1)
+            throw new IllegalArgumentException("Need both repaid and defaulted loans to compare with the base rate");
+        return 1 - brierScore(data) / (rate * (1 - rate));
+    }
+
     /** Tie-aware AUC from ranks (Mann-Whitney U); tied scores share their average rank. */
     static double rocAuc(double[] scores, boolean[] positive) {
         int n = scores.length;

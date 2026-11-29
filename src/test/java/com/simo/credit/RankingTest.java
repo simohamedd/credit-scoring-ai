@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -58,5 +59,46 @@ class RankingTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> scorer.rocAuc(repaidOnly));
         assertTrue(e.getMessage().contains("0 defaulted"), e.getMessage());
         assertThrows(IllegalArgumentException.class, () -> scorer.gini(List.of()));
+    }
+
+    @Test
+    void brierScoreAgainstHandComputedValues() {
+        // 20 low earners of whom 1 in 4 repaid, then 20 high earners of whom 3 in 4 repaid.
+        List<Applicant> data = new ArrayList<>();
+        for (int i = 0; i < 40; i++) data.add(applicant(i, i < 20 ? i % 4 == 1 : i % 4 != 2));
+        CreditScorer scorer = CreditScorer.train(data, 1);
+        assertEquals(0.25, scorer.assess(data.get(0)).repayChance(), 1e-12);
+        assertEquals(0.75, scorer.assess(data.get(39)).repayChance(), 1e-12);
+        // In each half, 15 applicants are off by 1/4 and 5 by 3/4.
+        double expected = (15 * 0.0625 + 5 * 0.5625) / 20;
+        assertEquals(expected, scorer.brierScore(data), 1e-12);
+        // Always predicting the overall 50% rate scores 0.25.
+        assertEquals(1 - expected / 0.25, scorer.brierSkillScore(data), 1e-12);
+    }
+
+    @Test
+    void trainedModelBeatsTheBaseRate() {
+        List<Applicant> all = SyntheticApplicants.generate(3_000, 4);
+        CreditScorer scorer = CreditScorer.train(all.subList(0, 2_000), 4);
+        List<Applicant> test = all.subList(2_000, 3_000);
+        double brier = scorer.brierScore(test);
+        assertTrue(brier > 0 && brier < 0.25, "brier " + brier);
+        double skill = scorer.brierSkillScore(test);
+        assertTrue(skill > 0.1 && skill < 1, "the model should be clearly better than the base rate, got " + skill);
+    }
+
+    @Test
+    void brierScoresNeedData() {
+        List<Applicant> all = SyntheticApplicants.generate(1_000, 4);
+        CreditScorer scorer = CreditScorer.train(all, 3);
+        assertThrows(IllegalArgumentException.class, () -> scorer.brierScore(List.of()));
+        List<Applicant> repaidOnly = all.stream().filter(Applicant::repaid).toList();
+        assertTrue(scorer.brierScore(repaidOnly) >= 0);
+        assertThrows(IllegalArgumentException.class, () -> scorer.brierSkillScore(repaidOnly));
+    }
+
+    /** Applicants who differ only in income (loan / income stays at 0.1), so the tree can only split on income. */
+    private static Applicant applicant(int i, boolean repaid) {
+        return new Applicant(20_000 + 1_000 * i, 0.3, 5, 0, 2_000 + 100 * i, repaid);
     }
 }
