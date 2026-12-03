@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -167,7 +168,8 @@ class CreditScoringTest {
         List<Applicant> data = SyntheticApplicants.generate(4_000, 4);
         CrossValidation.Result r = CrossValidation.chooseDepth(data, 4, 1, 5);
         assertTrue(r.bestDepth() >= 2 && r.bestDepth() <= 5, "depth " + r.bestDepth());
-        assertTrue(r.meanAccuracyByDepth().get(r.bestDepth()) > r.meanAccuracyByDepth().get(1));
+        assertTrue(r.meanScoreByDepth().get(r.bestDepth()) > r.meanScoreByDepth().get(1));
+        assertEquals(CrossValidation.Criterion.ACCURACY, r.criterion());
         assertThrows(IllegalArgumentException.class, () -> CrossValidation.meanAccuracy(data, 1, 3));
     }
 
@@ -182,7 +184,42 @@ class CreditScoringTest {
         assertThrows(IllegalArgumentException.class, () -> CrossValidation.meanAccuracy(data, 201, 2));
         assertThrows(IllegalArgumentException.class, () -> CrossValidation.meanAccuracy(List.of(), 2, 2));
         assertThrows(IllegalArgumentException.class, () -> CrossValidation.meanAccuracy(null, 2, 2));
-        assertEquals(1, CrossValidation.chooseDepth(data, 4, 1, 1).meanAccuracyByDepth().size());
+        assertEquals(1, CrossValidation.chooseDepth(data, 4, 1, 1).meanScoreByDepth().size());
+    }
+
+    @Test
+    void crossValidationCanTuneOnRankingOrRepayChances() {
+        List<Applicant> data = SyntheticApplicants.generate(4_000, 4);
+        CrossValidation.Result auc = CrossValidation.chooseDepth(data, 4, 1, 5, CrossValidation.Criterion.ROC_AUC);
+        assertEquals(CrossValidation.Criterion.ROC_AUC, auc.criterion());
+        assertTrue(auc.bestDepth() >= 2, "depth " + auc.bestDepth());
+        assertTrue(auc.meanScoreByDepth().get(auc.bestDepth()) > auc.meanScoreByDepth().get(1));
+
+        // Lower is better for the Brier score, so the chosen depth has the smallest mean.
+        CrossValidation.Result brier = CrossValidation.chooseDepth(data, 4, 1, 5, CrossValidation.Criterion.BRIER_SCORE);
+        assertFalse(CrossValidation.Criterion.BRIER_SCORE.higherIsBetter());
+        double chosen = brier.meanScoreByDepth().get(brier.bestDepth());
+        brier.meanScoreByDepth().values().forEach(v -> assertTrue(chosen <= v, chosen + " vs " + v));
+        assertTrue(chosen < brier.meanScoreByDepth().get(1));
+
+        // A fold score is the scorer's own metric on that fold, averaged.
+        List<Applicant> first = new ArrayList<>(), second = new ArrayList<>();
+        for (int i = 0; i < data.size(); i++) (i % 2 == 0 ? first : second).add(data.get(i));
+        double expected = (CreditScorer.train(second, 3).brierScore(first) + CreditScorer.train(first, 3).brierScore(second)) / 2;
+        assertEquals(expected, CrossValidation.meanScore(data, 2, 3, CrossValidation.Criterion.BRIER_SCORE), 1e-12);
+        assertEquals(CrossValidation.meanAccuracy(data, 4, 3),
+                CrossValidation.meanScore(data, 4, 3, CrossValidation.Criterion.ACCURACY), 1e-12);
+    }
+
+    @Test
+    void rocAucCrossValidationNamesAFoldWithOnlyOneOutcome() {
+        // Alternating outcomes: with two folds, each fold holds only repaid or only defaulted loans.
+        List<Applicant> data = new ArrayList<>();
+        for (int i = 0; i < 40; i++) data.add(new Applicant(30_000, 0.2, 5, i % 2 == 0 ? 0 : 3, 5_000, i % 2 == 0));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> CrossValidation.meanScore(data, 2, 2, CrossValidation.Criterion.ROC_AUC));
+        assertTrue(e.getMessage().startsWith("Fold 1 of 2"), e.getMessage());
+        assertThrows(NullPointerException.class, () -> CrossValidation.chooseDepth(data, 4, 1, 2, null));
     }
 
     @Test

@@ -7,7 +7,7 @@ Decides whether to approve a loan using a decision tree written from scratch in 
 ## How it works
 1. **Data:** `SyntheticApplicants` creates past loans whose chance of repayment depends on income, debt-to-income, credit history, missed payments and loan size, through a hidden rule plus randomness.
 2. **Model:** `DecisionTree` finds the split that best separates repaid from defaulted loans at each step, up to a maximum depth, with a minimum number of applicants per leaf to avoid overfitting.
-3. **Tuning:** `CrossValidation` tries tree depths 1 to 7 with 5-fold cross-validation and picks the one that generalises best, instead of a hand-picked value.
+3. **Tuning:** `CrossValidation` tries tree depths 1 to 7 with 5-fold cross-validation and picks the one that generalises best, instead of a hand-picked value. By default each depth is judged on accuracy, but accuracy only checks a 50% repay chance, which isn't a cut-off the lending policy uses. `chooseDepth(data, 5, 1, 7, Criterion.ROC_AUC)` judges the ranking instead and `Criterion.BRIER_SCORE` how close the repay chances are to what happened (lower is better; the shallowest depth wins a tie either way). On the demo data accuracy can't tell depth 1 from depth 2 (both 78.9%), while ROC AUC and the Brier score both clearly prefer depth 2. The demo tunes on the Brier score, since the approve and refer cut-offs compare repay chances directly. ROC AUC needs both repaid and defaulted loans in every fold, and names the fold that has only one kind if not.
 4. **Decision:** `CreditScorer` turns the predicted repay chance into **Approve** (75% or more), **Refer** to a human (50–75%) or **Decline**.
 5. **Explanation:** for each applicant, the rules followed, for example "missed payments is above 1.50 (applicant: 3)". When the tree splits on the same detail more than once on the way down, those splits are merged into one range, so each detail is mentioned once: "missed payments is above 2.50 and at most 3.50 (applicant: 3)" rather than three separate rules.
 6. **Feature importance:** `DecisionTree.featureImportances()` ranks the applicant details by how much the model relies on them overall (Gini importance: the impurity each feature's splits remove, weighted by how many applicants reach them, as a share of the total). Shares sum to 1; a feature the tree never splits on scores 0.
@@ -66,7 +66,7 @@ The loaded scorer gives the same repay chances, outcomes, explanations and featu
 ```bash
 mvn -q compile exec:java
 ```
-Prints the cross-validation scores for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the Brier score and skill, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
+Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the Brier score and skill, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
 
 ## Test
 ```bash
