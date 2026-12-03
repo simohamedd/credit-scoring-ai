@@ -62,6 +62,20 @@ CreditScorer same = CreditScorer.load(Path.of("credit-model.txt"));
 ```
 The loaded scorer gives the same repay chances, outcomes, explanations and feature importances as the one that was saved. Loading refuses, with an `IOException` naming the line at fault, a file that is truncated, has extra content, contains invalid numbers (a repay chance outside 0–1, a split deeper than the tree's maximum depth), or was trained on different applicant details.
 
+## Real loan data
+The demo trains on synthetic applicants, but `ApplicantCsv` reads a loan book from a CSV file so the same scorer can be trained and checked on real outcomes:
+```csv
+annual_income,debt_to_income,credit_history_years,missed_payments,loan_amount,repaid
+52000,0.18,9.5,0,8000,true
+24000,0.55,2,3,15000,false
+```
+```java
+List<Applicant> book = ApplicantCsv.read(Path.of("loans.csv"));
+CreditScorer scorer = CreditScorer.train(book, CrossValidation.chooseDepth(book, 5, 1, 7).bestDepth());
+ApplicantCsv.write(Path.of("synthetic.csv"), SyntheticApplicants.generate(1_000, 1)); // or export data to inspect
+```
+Columns are matched by name (ignoring case and surrounding spaces), so their order doesn't matter; `repaid` is `true`/`false` or `1`/`0`, and blank lines are skipped. A file with a missing, unknown or repeated column, a row with the wrong number of values, a value that isn't a number, a fractional number of missed payments, or an applicant that fails the input validation above is refused with an `IOException` naming the line, so a bad row is never trained on. Values can't contain commas, so write amounts as `52000`, not `52,000`.
+
 ## Run
 ```bash
 mvn -q compile exec:java
