@@ -13,9 +13,10 @@ public class CreditApp {
         long repaid = test.stream().filter(Applicant::repaid).count();
         double baseline = Math.max(repaid, test.size() - repaid) / (double) test.size();
 
-        CrossValidation.Result cv = CrossValidation.chooseDepth(train, 5, 1, 7);
-        System.out.println("Choosing tree depth with 5-fold cross-validation:");
-        cv.meanAccuracyByDepth().forEach((d, acc) -> System.out.printf("  depth %d  %.1f%%%s%n", d, 100 * acc, d == cv.bestDepth() ? "  <- chosen" : ""));
+        // The policy compares repay chances with its cut-offs, so tune on how close they are to what happened.
+        CrossValidation.Result cv = CrossValidation.chooseDepth(train, 5, 1, 7, CrossValidation.Criterion.BRIER_SCORE);
+        System.out.println("Choosing tree depth with 5-fold cross-validation (Brier score, lower is better):");
+        cv.meanScoreByDepth().forEach((d, brier) -> System.out.printf("  depth %d  %.4f%s%n", d, brier, d == cv.bestDepth() ? "  <- chosen" : ""));
         System.out.println();
 
         CreditScorer scorer = CreditScorer.train(train, cv.bestDepth());
