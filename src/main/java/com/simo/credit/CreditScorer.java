@@ -35,6 +35,22 @@ public class CreditScorer {
     }
 
     /**
+     * One range of repay chances in a calibration table.
+     *
+     * @param from            lowest repay chance in the range (inclusive)
+     * @param to              highest repay chance in the range (exclusive, except 1 for the last range)
+     * @param applicants      how many applicants were given a repay chance in this range
+     * @param meanRepayChance their average predicted repay chance, or NaN when the range is empty
+     * @param repaidRate      the share of them that actually repaid, or NaN when the range is empty
+     */
+    public record CalibrationBin(double from, double to, int applicants, double meanRepayChance, double repaidRate) {
+        /** Predicted minus actual repayment rate: positive when the model is too optimistic here. NaN when empty. */
+        public double gap() {
+            return meanRepayChance - repaidRate;
+        }
+    }
+
+    /**
      * A change to one applicant detail that would lead to a better outcome, everything else staying the same.
      *
      * @param detail      the applicant detail to change, e.g. "loan amount"
@@ -298,6 +314,37 @@ public class CreditScorer {
         if (rate == 0 || rate == 1)
             throw new IllegalArgumentException("Need both repaid and defaulted loans to compare with the base rate");
         return 1 - brierScore(data) / (rate * (1 - rate));
+    }
+
+    /**
+     * Calibration table: splits the repay chance scale into {@code bins} equal ranges and, for the applicants
+     * in each, compares the average predicted repay chance with the share that really repaid. Where the
+     * {@link #brierScore} is one number, this shows where the chances are too optimistic or too harsh, which
+     * matters most around the approve and refer cut-offs. Every range is returned, lowest first; empty ones
+     * have 0 applicants and NaN rates.
+     *
+     * @throws IllegalArgumentException if the list is empty or {@code bins} is not between 1 and 100
+     */
+    public List<CalibrationBin> calibration(List<Applicant> data, int bins) {
+        requireData(data);
+        if (bins < 1 || bins > 100) throw new IllegalArgumentException("Bins must be between 1 and 100, got " + bins);
+        int[] count = new int[bins];
+        int[] repaid = new int[bins];
+        double[] chance = new double[bins];
+        for (Applicant a : data) {
+            double p = tree.predictProbability(a.features());
+            int b = Math.min(bins - 1, (int) Math.floor(p * bins));
+            count[b]++;
+            chance[b] += p;
+            if (a.repaid()) repaid[b]++;
+        }
+        List<CalibrationBin> out = new ArrayList<>(bins);
+        for (int b = 0; b < bins; b++) {
+            double mean = count[b] == 0 ? Double.NaN : chance[b] / count[b];
+            double rate = count[b] == 0 ? Double.NaN : (double) repaid[b] / count[b];
+            out.add(new CalibrationBin((double) b / bins, (double) (b + 1) / bins, count[b], mean, rate));
+        }
+        return out;
     }
 
     /** Tie-aware AUC from ranks (Mann-Whitney U); tied scores share their average rank. */
