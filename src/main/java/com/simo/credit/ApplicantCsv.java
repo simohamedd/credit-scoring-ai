@@ -62,7 +62,7 @@ public final class ApplicantCsv {
 
     /** For each entry of {@link #COLUMNS}, the position of that column in the file. */
     private static int[] columnIndexes(String header) throws IOException {
-        String[] names = header.replace("﻿", "").split(",", -1);
+        String[] names = fields(header.replace("﻿", ""), 1);
         int[] index = new int[COLUMNS.length];
         Arrays.fill(index, -1);
         for (int i = 0; i < names.length; i++) {
@@ -78,7 +78,7 @@ public final class ApplicantCsv {
     }
 
     private static Applicant parse(String line, int[] index, int lineNo) throws IOException {
-        String[] f = line.split(",", -1);
+        String[] f = fields(line, lineNo);
         if (f.length != COLUMNS.length)
             throw error(lineNo, "expected " + COLUMNS.length + " values but found " + f.length);
         double income = number(f[index[0]], COLUMNS[0], lineNo);
@@ -96,6 +96,43 @@ public final class ApplicantCsv {
         }
     }
 
+    /**
+     * Splits one line into fields, following standard CSV quoting: a field may be wrapped in double quotes,
+     * which lets it contain commas, and {@code ""} inside a quoted field stands for one quote.
+     */
+    static String[] fields(String line, int lineNo) throws IOException {
+        List<String> out = new ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        int i = 0;
+        while (true) {
+            while (i < line.length() && line.charAt(i) == ' ') i++;
+            if (i < line.length() && line.charAt(i) == '"') {
+                field.setLength(0);
+                i++;
+                while (true) {
+                    if (i >= line.length()) throw error(lineNo, "a quoted value is missing its closing quote");
+                    char c = line.charAt(i++);
+                    if (c != '"') field.append(c);
+                    else if (i < line.length() && line.charAt(i) == '"') field.append(line.charAt(i++));
+                    else break;
+                }
+                while (i < line.length() && line.charAt(i) == ' ') i++;
+                if (i < line.length() && line.charAt(i) != ',')
+                    throw error(lineNo, "unexpected text after the quoted value \"" + field + "\"");
+                out.add(field.toString());
+            } else {
+                int comma = line.indexOf(',', i);
+                int end = comma < 0 ? line.length() : comma;
+                String raw = line.substring(i, end);
+                if (raw.indexOf('"') >= 0) throw error(lineNo, "stray quote in \"" + raw.trim() + "\"; wrap the whole value in quotes");
+                out.add(raw);
+                i = end;
+            }
+            if (i >= line.length()) return out.toArray(new String[0]);
+            i++; // the comma
+        }
+    }
+
     private static double number(String raw, String column, int lineNo) throws IOException {
         String s = raw.trim();
         try {
@@ -104,7 +141,8 @@ public final class ApplicantCsv {
         } catch (NumberFormatException ignored) {
             // reported below
         }
-        throw error(lineNo, column + " must be a number, got \"" + s + "\"");
+        String hint = s.matches("-?[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]+)?") ? " (remove the thousands separators)" : "";
+        throw error(lineNo, column + " must be a number, got \"" + s + "\"" + hint);
     }
 
     private static boolean repaid(String raw, int lineNo) throws IOException {

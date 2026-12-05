@@ -74,7 +74,7 @@ List<Applicant> book = ApplicantCsv.read(Path.of("loans.csv"));
 CreditScorer scorer = CreditScorer.train(book, CrossValidation.chooseDepth(book, 5, 1, 7).bestDepth());
 ApplicantCsv.write(Path.of("synthetic.csv"), SyntheticApplicants.generate(1_000, 1)); // or export data to inspect
 ```
-Columns are matched by name (ignoring case and surrounding spaces), so their order doesn't matter; `repaid` is `true`/`false` or `1`/`0`, and blank lines are skipped. A file with a missing, unknown or repeated column, a row with the wrong number of values, a value that isn't a number, a fractional number of missed payments, or an applicant that fails the input validation above is refused with an `IOException` naming the line, so a bad row is never trained on. Values can't contain commas, so write amounts as `52000`, not `52,000`.
+Columns are matched by name (ignoring case and surrounding spaces), so their order doesn't matter; `repaid` is `true`/`false` or `1`/`0`, and blank lines are skipped. A file with a missing, unknown or repeated column, a row with the wrong number of values, a value that isn't a number, a fractional number of missed payments, or an applicant that fails the input validation above is refused with an `IOException` naming the line, so a bad row is never trained on. Fields can be wrapped in double quotes, as spreadsheet tools often export them (`"52000","0.18",...`), with `""` for a quote inside one; a missing closing quote or a stray quote is refused with the line. Amounts must still be plain numbers: `"52,000"` is refused with a hint to remove the thousands separators rather than guessed at, since in some locales the comma is the decimal point.
 
 ## Run
 ```bash
