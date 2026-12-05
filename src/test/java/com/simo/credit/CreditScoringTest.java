@@ -59,6 +59,44 @@ class CreditScoringTest {
     }
 
     @Test
+    void cutOffsAreNotRoundedOntoTheApplicantsValue() {
+        // Debt-to-income values have two decimals, so the tree's cut-off between 0.26 and 0.27 is 0.265.
+        double[][] x = {{0.24, 0}, {0.25, 0}, {0.26, 0}, {0.27, 0}, {0.28, 0}, {0.29, 0}};
+        boolean[] y = {true, true, true, false, false, false};
+        DecisionTree t = new DecisionTree(1, 1).fit(x, y, XY);
+        assertEquals(List.of("x is above 0.265 (applicant: 0.27)"), t.explain(new double[] {0.27, 0}).reasons());
+        assertEquals(List.of("x is at most 0.265 (applicant: 0.26)"), t.explain(new double[] {0.26, 0}).reasons());
+        assertTrue(t.describe().startsWith("if x <= 0.265:"), t.describe());
+
+        assertEquals("income is above 19,099.5 (applicant: 19,100)",
+                DecisionTree.rule("income", 19_099.5, Double.POSITIVE_INFINITY, 19_100));
+        // A value that would round onto the cut-off gets just enough extra decimals.
+        assertEquals("r is at most 0.4565 (applicant: 0.456)",
+                DecisionTree.rule("r", Double.NEGATIVE_INFINITY, 0.4565071779, 0.45648));
+        assertEquals("r is above 0.45649 (applicant: 0.46)",
+                DecisionTree.rule("r", 0.45649, Double.POSITIVE_INFINITY, 0.4565));
+        assertEquals("r is at most 0.2862 (applicant: 0.09)",
+                DecisionTree.rule("r", Double.NEGATIVE_INFINITY, 0.2861799230675752, 0.0916));
+    }
+
+    @Test
+    void everyPrintedRuleHoldsForThePrintedValue() {
+        List<Applicant> all = SyntheticApplicants.generate(8_000, 11);
+        CreditScorer s = CreditScorer.train(all.subList(0, 6_000), 5);
+        java.util.regex.Pattern bound = java.util.regex.Pattern.compile("(above|at most) ([0-9.,]+)");
+        for (Applicant a : all.subList(6_000, 8_000)) {
+            for (String reason : s.assess(a).reasons()) {
+                double shown = Double.parseDouble(reason.replaceAll(".*\\(applicant: ([^)]*)\\)$", "$1").replace(",", ""));
+                java.util.regex.Matcher m = bound.matcher(reason);
+                while (m.find()) {
+                    double cut = Double.parseDouble(m.group(2).replace(",", ""));
+                    assertTrue(m.group(1).equals("above") ? shown > cut : shown <= cut, reason);
+                }
+            }
+        }
+    }
+
+    @Test
     void explanationsNameEachFeatureOnce() {
         CreditScorer s = CreditScorer.train(SyntheticApplicants.generate(6_000, 7), 6);
         for (Applicant a : SyntheticApplicants.generate(300, 8)) {

@@ -3,6 +3,8 @@ package com.simo.credit;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Writer;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -160,12 +162,64 @@ public class DecisionTree {
         return new Decision(positive, positive ? n.positiveRate : 1 - n.positiveRate, reasons);
     }
 
-    private static String rule(String feature, double above, double atMost, double value) {
+    /**
+     * One merged rule. Cut-offs are shown exactly where that takes at most four decimals, and the applicant's
+     * value keeps its usual format unless more decimals are needed to land on the right side of the printed
+     * cut-offs, so a rule never reads "above 0.27 (applicant: 0.27)" for a cut-off of 0.265.
+     */
+    static String rule(String feature, double above, double atMost, double value) {
+        BigDecimal low = Double.isInfinite(above) ? null : printedCutOff(above, value, true);
+        BigDecimal high = Double.isInfinite(atMost) ? null : printedCutOff(atMost, value, false);
         String range;
-        if (Double.isInfinite(above)) range = "at most " + fmt(atMost);
-        else if (Double.isInfinite(atMost)) range = "above " + fmt(above);
-        else range = "above " + fmt(above) + " and at most " + fmt(atMost);
-        return String.format("%s is %s (applicant: %s)", feature, range, fmt(value));
+        if (low == null) range = "at most " + fmt(high);
+        else if (high == null) range = "above " + fmt(low);
+        else range = "above " + fmt(low) + " and at most " + fmt(high);
+        BigDecimal shown = round(value, decimals(value));
+        for (int d = decimals(value) + 1; d <= MAX_DECIMALS && !fits(shown, low, high); d++) shown = round(value, d);
+        return String.format("%s is %s (applicant: %s)", feature, range, fmt(shown));
+    }
+
+    /**
+     * The cut-off rounded to the fewest decimals (from its usual format) that is exact to four decimals and still
+     * leaves room to print {@code value} on the side it is really on.
+     */
+    private static BigDecimal printedCutOff(double t, double value, boolean valueAbove) {
+        for (int d = cutOffDecimals(t); ; d++) {
+            BigDecimal c = round(t, d);
+            if (d >= MAX_DECIMALS) return c;
+            BigDecimal v = round(value, MAX_DECIMALS);
+            if (valueAbove ? v.compareTo(c) > 0 : v.compareTo(c) <= 0) return c;
+        }
+    }
+
+    private static boolean fits(BigDecimal v, BigDecimal above, BigDecimal atMost) {
+        return (above == null || v.compareTo(above) > 0) && (atMost == null || v.compareTo(atMost) <= 0);
+    }
+
+    /** A cut-off as {@link #describe} prints it: the usual format, plus decimals up to four until it is exact. */
+    static String cutOff(double t) {
+        return fmt(round(t, cutOffDecimals(t)));
+    }
+
+    private static int cutOffDecimals(double t) {
+        int d = decimals(t);
+        while (d < 4 && round(t, d).subtract(BigDecimal.valueOf(t)).abs().doubleValue() > 1e-9 * Math.max(1, Math.abs(t))) d++;
+        return d;
+    }
+
+    private static final int MAX_DECIMALS = 8;
+
+    /** The decimals {@link #fmt(double)} uses: none from 1,000 or for whole numbers, two otherwise. */
+    private static int decimals(double v) {
+        return Math.abs(v) >= 1000 || v == Math.rint(v) ? 0 : 2;
+    }
+
+    private static BigDecimal round(double v, int decimals) {
+        return BigDecimal.valueOf(v).setScale(decimals, RoundingMode.HALF_UP);
+    }
+
+    private static String fmt(BigDecimal v) {
+        return String.format(v.abs().compareTo(BigDecimal.valueOf(1000)) >= 0 ? "%,." + v.scale() + "f" : "%." + v.scale() + "f", v);
     }
 
     /** The distinct cut-offs the tree uses for one feature, smallest first; empty if it never splits on it. */
@@ -357,7 +411,7 @@ public class DecisionTree {
             sb.append(indent).append(String.format("-> repay chance %.0f%% (%d applicants)%n", 100 * n.positiveRate, n.samples));
             return;
         }
-        sb.append(indent).append("if ").append(featureNames[n.feature]).append(" <= ").append(fmt(n.threshold)).append(":\n");
+        sb.append(indent).append("if ").append(featureNames[n.feature]).append(" <= ").append(cutOff(n.threshold)).append(":\n");
         describe(n.left, indent + "    ", sb, levelsLeft - 1);
         sb.append(indent).append("else:\n");
         describe(n.right, indent + "    ", sb, levelsLeft - 1);
