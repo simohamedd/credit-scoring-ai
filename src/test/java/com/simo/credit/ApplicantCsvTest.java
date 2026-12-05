@@ -62,6 +62,35 @@ class ApplicantCsvTest {
     }
 
     @Test
+    void quotedFieldsFromSpreadsheetExportsAreRead(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("loans.csv");
+        Files.writeString(file, "\"annual_income\",\"debt_to_income\",\"credit_history_years\",\"missed_payments\",\"loan_amount\",\"repaid\"\n"
+                + "\"52000\",\"0.18\",\"9.5\",\"0\",\"8000\",\"TRUE\"\n"
+                + "24000, \"0.55\" ,2,3,\"15000\",false\n");
+        assertEquals(List.of(new Applicant(52_000, 0.18, 9.5, 0, 8_000, true),
+                new Applicant(24_000, 0.55, 2, 3, 15_000, false)), ApplicantCsv.read(file));
+    }
+
+    @Test
+    void splitsFieldsLikeStandardCsv() throws IOException {
+        assertEquals(List.of("a", "b,c", "", "say \"hi\""),
+                List.of(ApplicantCsv.fields("a,\"b,c\",,\"say \"\"hi\"\"\"", 1)));
+        assertEquals(List.of("1", "", ""), List.of(ApplicantCsv.fields("1,,", 1)));
+        assertEquals(List.of(""), List.of(ApplicantCsv.fields("", 1)));
+    }
+
+    @Test
+    void badQuotingAndThousandsSeparatorsAreExplained(@TempDir Path dir) throws IOException {
+        assertRefused(dir, HEADER + "\"52,000\",0.18,9,0,8000,true\n", "line 2",
+                "annual_income must be a number, got \"52,000\" (remove the thousands separators)");
+        assertRefused(dir, HEADER + "52000,0.18,9,0,\"8000,true\n", "line 2", "missing its closing quote");
+        assertRefused(dir, HEADER + "52000,0.18,9,0,\"8000\"x,true\n", "line 2", "unexpected text after the quoted value");
+        assertRefused(dir, HEADER + "52000,0.18,9,0,80\"00,true\n", "line 2", "stray quote");
+        // Without quotes, a thousands separator still splits the value, so the row has too many values.
+        assertRefused(dir, HEADER + "52,000,0.18,9,0,8000,true\n", "line 2", "expected 6 values but found 7");
+    }
+
+    @Test
     void aHeaderWithNoRowsIsAnEmptyLoanBook(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("loans.csv");
         Files.writeString(file, HEADER);
