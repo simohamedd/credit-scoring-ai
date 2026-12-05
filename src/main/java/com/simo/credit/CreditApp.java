@@ -25,8 +25,15 @@ public class CreditApp {
                 100 * scorer.accuracy(test), 100 * baseline);
         System.out.printf("ROC AUC %.3f, Gini %.3f  (how well repay chances rank good borrowers above bad ones; random: 0.5 and 0)%n",
                 scorer.rocAuc(test), scorer.gini(test));
-        System.out.printf("Brier score %.3f, skill %.3f  (how close repay chances are to what happened; base rate only: skill 0)%n%n",
+        System.out.printf("Brier score %.3f, skill %.3f  (how close repay chances are to what happened; base rate only: skill 0)%n",
                 scorer.brierScore(test), scorer.brierSkillScore(test));
+        System.out.println("Calibration (predicted repay chance vs how many really repaid):");
+        for (CreditScorer.CalibrationBin bin : scorer.calibration(test, 5)) {
+            if (bin.applicants() == 0) continue;
+            System.out.printf("  %3.0f-%3.0f%%  %5d applicants  predicted %5.1f%%  repaid %5.1f%%%n",
+                    100 * bin.from(), 100 * bin.to(), bin.applicants(), 100 * bin.meanRepayChance(), 100 * bin.repaidRate());
+        }
+        System.out.println();
         System.out.printf("The model learned %d rules. The top three levels:%n", scorer.tree().leaves());
         System.out.println(scorer.tree().describe(3));
 

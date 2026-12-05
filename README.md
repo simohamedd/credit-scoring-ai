@@ -17,6 +17,16 @@ Accuracy only checks decisions at a 50% repay chance, but the lending policy can
 
 Ranking well isn't the whole story: the lending policy compares repay chances directly with its cut-offs, so a 75% repay chance should mean about 3 in 4 people repay. `scorer.brierScore(applicants)` is the mean squared difference between each repay chance and what happened (1 for repaid, 0 for defaulted): 0 is perfect and lower is better. `scorer.brierSkillScore(applicants)` compares it with always predicting the data's overall repayment rate: 1 is perfect, 0 is no better than that, and negative is worse. The skill score needs both repaid and defaulted loans; both refuse an empty list.
 
+The Brier score is one number; `scorer.calibration(applicants, bins)` shows where the repay chances are off. It splits 0–100% into `bins` equal ranges and, for the applicants in each, gives the average predicted repay chance and the share that really repaid (`gap()` is the difference: positive means too optimistic). On the demo test set:
+```
+  0- 20%    735 applicants  predicted   6.2%  repaid  10.2%
+ 20- 40%    131 applicants  predicted  32.3%  repaid  33.6%
+ 40- 60%    360 applicants  predicted  50.5%  repaid  50.8%
+ 60- 80%    348 applicants  predicted  73.4%  repaid  71.6%
+ 80-100%   1426 applicants  predicted  94.4%  repaid  92.8%
+```
+Every range is returned, lowest first; an empty one has 0 applicants and `NaN` rates. A repay chance of exactly 100% goes in the top range. It refuses an empty list and fewer than 1 or more than 100 bins. On the data the tree was trained on, every range matches exactly, since each leaf predicts its own training repayment rate, so check it on applicants the model hasn't seen.
+
 ## Input validation
 Applications that cannot describe a real person are rejected with an `IllegalArgumentException` instead of being scored:
 - annual income must be positive (the model uses loan / income, which is undefined at zero);
@@ -80,7 +90,7 @@ Columns are matched by name (ignoring case and surrounding spaces), so their ord
 ```bash
 mvn -q compile exec:java
 ```
-Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the Brier score and skill, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
+Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC and Gini, the Brier score and skill, a calibration table, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
 
 ## Test
 ```bash
