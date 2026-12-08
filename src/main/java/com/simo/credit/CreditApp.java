@@ -25,6 +25,9 @@ public class CreditApp {
                 100 * scorer.accuracy(test), 100 * baseline);
         System.out.printf("ROC AUC %.3f, Gini %.3f  (how well repay chances rank good borrowers above bad ones; random: 0.5 and 0)%n",
                 scorer.rocAuc(test), scorer.gini(test));
+        CreditScorer.Separation sep = scorer.separation(test);
+        System.out.printf("KS %.3f  (widest gap between defaulters and good borrowers, at a repay chance of %.1f%% or below)%n",
+                sep.ks(), 100 * sep.splitAt());
         System.out.printf("Brier score %.3f, skill %.3f  (how close repay chances are to what happened; base rate only: skill 0)%n",
                 scorer.brierScore(test), scorer.brierSkillScore(test));
         System.out.println("Calibration (predicted repay chance vs how many really repaid):");

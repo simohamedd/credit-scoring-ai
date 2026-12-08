@@ -285,6 +285,36 @@ public class CreditScorer {
     }
 
     /**
+     * Kolmogorov-Smirnov separation between repaid and defaulted loans: the largest gap between the share of
+     * defaulters and the share of good borrowers at or below some repay chance.
+     *
+     * @param ks      0 (the two groups get the same spread of repay chances) to 1 (every defaulter scores
+     *                below every good borrower)
+     * @param splitAt the repay chance where the gap is widest; declining everyone at or below it separates
+     *                the two groups best
+     */
+    public record Separation(double ks, double splitAt) { }
+
+    /**
+     * KS statistic, the other number credit teams quote next to Gini. Where ROC AUC averages over every
+     * cut-off, KS reports the single cut-off that best separates repaid from defaulted loans and how well
+     * it does, which is a natural starting point for a decline threshold. Applicants who share a repay
+     * chance stay on the same side of any cut-off.
+     *
+     * @throws IllegalArgumentException if the list is empty or doesn't contain both repaid and defaulted loans
+     */
+    public Separation separation(List<Applicant> data) {
+        requireData(data);
+        double[] scores = new double[data.size()];
+        boolean[] repaid = new boolean[data.size()];
+        for (int i = 0; i < scores.length; i++) {
+            scores[i] = tree.predictProbability(data.get(i).features());
+            repaid[i] = data.get(i).repaid();
+        }
+        return separation(scores, repaid);
+    }
+
+    /**
      * Brier score of the repay chances: the mean squared difference between each repay chance and what
      * happened (1 if repaid, 0 if defaulted). 0 is perfect; lower is better. Where {@link #rocAuc} only
      * looks at the ordering, this checks that a 75% repay chance really means about 3 in 4 repay, which is
@@ -372,6 +402,36 @@ public class CreditScorer {
             throw new IllegalArgumentException("Need both repaid and defaulted loans to measure ranking, got "
                     + pos + " repaid and " + neg + " defaulted");
         return (rankSum - pos * (pos + 1) / 2.0) / ((double) pos * neg);
+    }
+
+    /** KS from sorted scores: walks up the distinct repay chances, tracking both cumulative shares. */
+    static Separation separation(double[] scores, boolean[] positive) {
+        int n = scores.length;
+        long pos = 0;
+        for (boolean p : positive) if (p) pos++;
+        long neg = n - pos;
+        if (pos == 0 || neg == 0)
+            throw new IllegalArgumentException("Need both repaid and defaulted loans to measure separation, got "
+                    + pos + " repaid and " + neg + " defaulted");
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) order[i] = i;
+        Arrays.sort(order, (a, b) -> Double.compare(scores[a], scores[b]));
+        long goodBelow = 0, badBelow = 0;
+        double best = 0, splitAt = scores[order[0]];
+        for (int start = 0; start < n; ) {
+            int end = start;
+            while (end < n && scores[order[end]] == scores[order[start]]) {
+                if (positive[order[end]]) goodBelow++; else badBelow++;
+                end++;
+            }
+            double gap = Math.abs((double) badBelow / neg - (double) goodBelow / pos);
+            if (gap > best) {
+                best = gap;
+                splitAt = scores[order[start]];
+            }
+            start = end;
+        }
+        return new Separation(best, splitAt);
     }
 
     private static void requireData(List<Applicant> data) {
