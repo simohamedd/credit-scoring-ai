@@ -16,7 +16,9 @@ public class CreditApp {
         // The policy compares repay chances with its cut-offs, so tune on how close they are to what happened.
         CrossValidation.Result cv = CrossValidation.chooseDepth(train, 5, 1, 7, CrossValidation.Criterion.BRIER_SCORE);
         System.out.println("Choosing tree depth with 5-fold cross-validation (Brier score, lower is better):");
-        cv.meanScoreByDepth().forEach((d, brier) -> System.out.printf("  depth %d  %.4f%s%n", d, brier, d == cv.bestDepth() ? "  <- chosen" : ""));
+        cv.meanScoreByDepth().forEach((d, brier) -> System.out.printf("  depth %d  %.4f +/- %.4f%s%n",
+                d, brier, cv.standardErrorByDepth().get(d), d == cv.bestDepth() ? "  <- chosen" : ""));
+        System.out.printf("  (simplest depth within one standard error of the best: %d)%n", cv.simplestWithinOneStandardError());
         System.out.println();
 
         CreditScorer scorer = CreditScorer.train(train, cv.bestDepth());

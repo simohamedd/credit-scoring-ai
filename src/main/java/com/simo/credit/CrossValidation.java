@@ -45,11 +45,31 @@ public final class CrossValidation {
     }
 
     /**
-     * @param bestDepth        the chosen depth
-     * @param criterion        what the depths were compared on
-     * @param meanScoreByDepth the criterion averaged over the folds, for each depth tried
+     * @param bestDepth            the depth with the best mean score
+     * @param criterion            what the depths were compared on
+     * @param meanScoreByDepth     the criterion averaged over the folds, for each depth tried
+     * @param standardErrorByDepth how much that mean could move with a different split into folds: the standard
+     *                             deviation of the fold scores divided by the square root of the number of folds
      */
-    public record Result(int bestDepth, Criterion criterion, Map<Integer, Double> meanScoreByDepth) { }
+    public record Result(int bestDepth, Criterion criterion, Map<Integer, Double> meanScoreByDepth,
+                         Map<Integer, Double> standardErrorByDepth) {
+
+        /**
+         * The one-standard-error rule from CART: the shallowest depth whose mean score is within one standard
+         * error of the best depth's. Deeper trees often win by less than the noise between folds, and a
+         * shallower tree is easier to explain and less likely to overfit, so this is a safer pick than
+         * {@link #bestDepth} when the difference is that small. Never deeper than {@link #bestDepth}.
+         */
+        public int simplestWithinOneStandardError() {
+            double best = meanScoreByDepth.get(bestDepth);
+            double margin = standardErrorByDepth.get(bestDepth);
+            for (Map.Entry<Integer, Double> e : meanScoreByDepth.entrySet()) {
+                double gap = criterion.higherIsBetter() ? best - e.getValue() : e.getValue() - best;
+                if (gap <= margin + 1e-12) return e.getKey();
+            }
+            return bestDepth;
+        }
+    }
 
     private CrossValidation() {
     }
@@ -60,24 +80,42 @@ public final class CrossValidation {
 
     /** The criterion averaged over {@code folds} held-out folds, training a tree of the given depth on the rest each time. */
     public static double meanScore(List<Applicant> data, int folds, int depth, Criterion criterion) {
+        return mean(foldScores(data, folds, depth, criterion));
+    }
+
+    /** The criterion on each held-out fold in turn, training a tree of the given depth on the other folds. */
+    public static double[] foldScores(List<Applicant> data, int folds, int depth, Criterion criterion) {
         Objects.requireNonNull(criterion, "criterion");
         if (data == null || data.isEmpty()) throw new IllegalArgumentException("Need applicants to cross-validate on");
         if (folds < 2 || folds > data.size())
             throw new IllegalArgumentException("Folds must be between 2 and the number of applicants (" + data.size() + "), got " + folds);
         if (depth < 1) throw new IllegalArgumentException("Tree depth must be at least 1, got " + depth);
-        double total = 0;
+        double[] scores = new double[folds];
         for (int f = 0; f < folds; f++) {
             List<Applicant> train = new ArrayList<>(), test = new ArrayList<>();
             for (int i = 0; i < data.size(); i++) (i % folds == f ? test : train).add(data.get(i));
             try {
-                total += criterion.score(CreditScorer.train(train, depth), test);
+                scores[f] = criterion.score(CreditScorer.train(train, depth), test);
             } catch (IllegalArgumentException e) {
                 if (criterion != Criterion.ROC_AUC) throw e;
                 throw new IllegalArgumentException("Fold " + (f + 1) + " of " + folds
                         + " cannot be scored by ROC AUC (" + e.getMessage() + "); try fewer folds", e);
             }
         }
-        return total / folds;
+        return scores;
+    }
+
+    private static double mean(double[] v) {
+        double total = 0;
+        for (double x : v) total += x;
+        return total / v.length;
+    }
+
+    /** Sample standard deviation over the square root of the count. */
+    static double standardError(double[] v) {
+        double m = mean(v), squares = 0;
+        for (double x : v) squares += (x - m) * (x - m);
+        return Math.sqrt(squares / (v.length - 1)) / Math.sqrt(v.length);
     }
 
     /** Tries each depth and returns the one with the best average accuracy (the shallowest on a tie). */
@@ -90,13 +128,15 @@ public final class CrossValidation {
         Objects.requireNonNull(criterion, "criterion");
         if (minDepth < 1 || maxDepth < minDepth)
             throw new IllegalArgumentException("Depth range must satisfy 1 <= min <= max, got " + minDepth + " to " + maxDepth);
-        Map<Integer, Double> scores = new LinkedHashMap<>();
+        Map<Integer, Double> scores = new LinkedHashMap<>(), errors = new LinkedHashMap<>();
         int best = minDepth;
         for (int d = minDepth; d <= maxDepth; d++) {
-            double score = meanScore(data, folds, d, criterion);
+            double[] byFold = foldScores(data, folds, d, criterion);
+            double score = mean(byFold);
             scores.put(d, score);
+            errors.put(d, standardError(byFold));
             if (criterion.beats(score, scores.get(best))) best = d;
         }
-        return new Result(best, criterion, scores);
+        return new Result(best, criterion, scores, errors);
     }
 }
