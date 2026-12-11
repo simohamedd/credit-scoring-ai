@@ -56,6 +56,14 @@ report.get(CreditScorer.Outcome.APPROVE).repaidRate(); // how many of those real
 ```
 Every outcome appears in the report, in approve, refer, decline order; a band nobody falls into has 0 applicants and a `NaN` repayment rate. `policyReport` and `accuracy` refuse an empty list.
 
+Lenders don't just care how many approved borrowers repay but how much money the policy makes, and loans differ a lot in size. `profitableCutOff` tries every repay chance the model gives as the approve cut-off and returns the one with the highest total profit on applicants whose outcome is known:
+```java
+// earn 20% of the loan when it's repaid, lose 60% of it when it defaults
+CreditScorer.ProfitCutOff best = scorer.profitableCutOff(pastApplicants, 0.2, 0.6);
+CreditScorer tuned = scorer.withThresholds(best.approveAt(), Math.min(best.approveAt(), scorer.referAt()));
+```
+Each repaid loan adds margin × loan amount and each default subtracts loss given default × loan amount. The result also gives the profit, how many it approves and `breakEven()`, the repay chance at which a loan breaks even on those terms (loss / (margin + loss), 75% here); on the demo test set the best cut-off is 78.2%, a little above break-even, approving 51.1% of applicants. On a tie the higher cut-off wins. A negative profit means every cut-off loses money on that data. It refuses an empty list, a margin that isn't positive and a loss given default outside (0, 1].
+
 ## What would change the decision
 The rules explain why an applicant was declined or referred; `improvements` tells them what they could do about it. For each applicant detail it finds the closest value that would reach the target outcome (approval unless another is given) when only that detail changes:
 ```java
@@ -92,7 +100,7 @@ Columns are matched by name (ignoring case and surrounding spaces), so their ord
 ```bash
 mvn -q compile exec:java
 ```
-Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC, Gini and KS, the Brier score and skill, a calibration table, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, and three example decisions with reasons and, when not approved, what would change the decision.
+Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC, Gini and KS, the Brier score and skill, a calibration table, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, the most profitable approve cut-off, and three example decisions with reasons and, when not approved, what would change the decision.
 
 ## Test
 ```bash

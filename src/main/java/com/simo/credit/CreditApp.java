@@ -48,6 +48,10 @@ public class CreditApp {
         System.out.println("How the policy splits the unseen applicants:");
         printPolicy("default (approve 75%, refer 50%)", scorer, test);
         printPolicy("cautious (approve 85%, refer 60%)", scorer.withThresholds(0.85, 0.6), test);
+        CreditScorer.ProfitCutOff best = scorer.profitableCutOff(test, 0.2, 0.6);
+        System.out.println("Most profitable approve cut-off, earning 20% on a repaid loan and losing 60% of a defaulted one:");
+        System.out.printf("  approve from %.1f%%: profit %,.0f, %.1f%% of applicants approved (break-even repay chance %.0f%%)%n",
+                100 * best.approveAt(), best.profit(), 100 * best.approvedShare(), 100 * best.breakEven());
         System.out.println();
 
         assess(scorer, "Steady earner", new Applicant(52_000, 0.18, 9, 0, 8_000, false));
