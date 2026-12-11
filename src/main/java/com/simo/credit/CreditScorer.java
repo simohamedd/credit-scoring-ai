@@ -253,6 +253,60 @@ public class CreditScorer {
         return report;
     }
 
+    /**
+     * The most profitable approve cut-off on applicants whose outcome is known.
+     *
+     * @param approveAt     approving everyone with at least this repay chance gives the highest profit
+     * @param profit        total profit at that cut-off, in pounds; negative when every cut-off loses money
+     * @param approved      how many applicants that cut-off approves
+     * @param approvedShare their share of all applicants assessed
+     * @param breakEven     the repay chance at which a loan breaks even on these terms, if repay chances are accurate
+     */
+    public record ProfitCutOff(double approveAt, double profit, int approved, double approvedShare, double breakEven) { }
+
+    /**
+     * Finds the approve cut-off that would have made the most money on {@code data}. A repaid loan earns
+     * {@code margin} times the loan amount and a defaulted one loses {@code lossGivenDefault} times it, so
+     * large loans count for more than small ones. Every distinct repay chance is tried as a cut-off; on a tie
+     * the higher (more cautious) cut-off wins. Use it with {@link #withThresholds} to set the approve cut-off.
+     *
+     * @throws IllegalArgumentException if the list is empty, the margin is not positive, or the loss given
+     *                                  default is not above 0 and at most 1
+     */
+    public ProfitCutOff profitableCutOff(List<Applicant> data, double margin, double lossGivenDefault) {
+        requireData(data);
+        if (!(margin > 0) || Double.isInfinite(margin))
+            throw new IllegalArgumentException("Margin must be a positive share of the loan, got " + margin);
+        if (!(lossGivenDefault > 0 && lossGivenDefault <= 1))
+            throw new IllegalArgumentException("Loss given default must be above 0 and at most 1, got " + lossGivenDefault);
+        int n = data.size();
+        double[] chance = new double[n];
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            chance[i] = tree.predictProbability(data.get(i).features());
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> Double.compare(chance[b], chance[a]));
+        double profit = 0, bestProfit = Double.NEGATIVE_INFINITY, bestAt = chance[order[0]];
+        int bestApproved = 0;
+        for (int start = 0; start < n; ) {
+            int end = start;
+            while (end < n && chance[order[end]] == chance[order[start]]) {
+                Applicant a = data.get(order[end]);
+                profit += a.repaid() ? margin * a.loanAmount() : -lossGivenDefault * a.loanAmount();
+                end++;
+            }
+            if (profit > bestProfit + 1e-9) {
+                bestProfit = profit;
+                bestAt = chance[order[start]];
+                bestApproved = end;
+            }
+            start = end;
+        }
+        return new ProfitCutOff(bestAt, bestProfit, bestApproved, (double) bestApproved / n,
+                lossGivenDefault / (margin + lossGivenDefault));
+    }
+
     public double accuracy(List<Applicant> data) {
         requireData(data);
         long correct = data.stream().filter(a -> (tree.predictProbability(a.features()) >= 0.5) == a.repaid()).count();
