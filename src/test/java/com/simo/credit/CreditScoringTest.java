@@ -241,8 +241,9 @@ class CreditScoringTest {
         assertTrue(chosen < brier.meanScoreByDepth().get(1));
 
         // A fold score is the scorer's own metric on that fold, averaged.
+        int[] fold = CrossValidation.stratifiedFolds(data, 2);
         List<Applicant> first = new ArrayList<>(), second = new ArrayList<>();
-        for (int i = 0; i < data.size(); i++) (i % 2 == 0 ? first : second).add(data.get(i));
+        for (int i = 0; i < data.size(); i++) (fold[i] == 0 ? first : second).add(data.get(i));
         double expected = (CreditScorer.train(second, 3).brierScore(first) + CreditScorer.train(first, 3).brierScore(second)) / 2;
         assertEquals(expected, CrossValidation.meanScore(data, 2, 3, CrossValidation.Criterion.BRIER_SCORE), 1e-12);
         assertEquals(CrossValidation.meanAccuracy(data, 4, 3),
@@ -251,12 +252,12 @@ class CreditScoringTest {
 
     @Test
     void rocAucCrossValidationNamesAFoldWithOnlyOneOutcome() {
-        // Alternating outcomes: with two folds, each fold holds only repaid or only defaulted loans.
+        // Three defaults can't be spread over five folds, so folds 4 and 5 only hold repaid loans.
         List<Applicant> data = new ArrayList<>();
-        for (int i = 0; i < 40; i++) data.add(new Applicant(30_000, 0.2, 5, i % 2 == 0 ? 0 : 3, 5_000, i % 2 == 0));
+        for (int i = 0; i < 40; i++) data.add(new Applicant(30_000, 0.2, 5, i < 3 ? 3 : 0, 5_000, i >= 3));
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> CrossValidation.meanScore(data, 2, 2, CrossValidation.Criterion.ROC_AUC));
-        assertTrue(e.getMessage().startsWith("Fold 1 of 2"), e.getMessage());
+                () -> CrossValidation.meanScore(data, 5, 2, CrossValidation.Criterion.ROC_AUC));
+        assertTrue(e.getMessage().startsWith("Fold 4 of 5"), e.getMessage());
         assertThrows(NullPointerException.class, () -> CrossValidation.chooseDepth(data, 4, 1, 2, null));
     }
 
