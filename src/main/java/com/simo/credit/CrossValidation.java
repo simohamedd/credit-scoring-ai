@@ -83,17 +83,22 @@ public final class CrossValidation {
         return mean(foldScores(data, folds, depth, criterion));
     }
 
-    /** The criterion on each held-out fold in turn, training a tree of the given depth on the other folds. */
+    /**
+     * The criterion on each held-out fold in turn, training a tree of the given depth on the other folds.
+     * Folds are stratified: repaid and defaulted applicants are dealt out separately, so every fold gets
+     * the same mix of outcomes as the whole set (give or take one) and fold sizes differ by at most one.
+     */
     public static double[] foldScores(List<Applicant> data, int folds, int depth, Criterion criterion) {
         Objects.requireNonNull(criterion, "criterion");
         if (data == null || data.isEmpty()) throw new IllegalArgumentException("Need applicants to cross-validate on");
         if (folds < 2 || folds > data.size())
             throw new IllegalArgumentException("Folds must be between 2 and the number of applicants (" + data.size() + "), got " + folds);
         if (depth < 1) throw new IllegalArgumentException("Tree depth must be at least 1, got " + depth);
+        int[] fold = stratifiedFolds(data, folds);
         double[] scores = new double[folds];
         for (int f = 0; f < folds; f++) {
             List<Applicant> train = new ArrayList<>(), test = new ArrayList<>();
-            for (int i = 0; i < data.size(); i++) (i % folds == f ? test : train).add(data.get(i));
+            for (int i = 0; i < data.size(); i++) (fold[i] == f ? test : train).add(data.get(i));
             try {
                 scores[f] = criterion.score(CreditScorer.train(train, depth), test);
             } catch (IllegalArgumentException e) {
@@ -103,6 +108,23 @@ public final class CrossValidation {
             }
         }
         return scores;
+    }
+
+    /**
+     * The fold of each applicant: the defaulted ones are dealt round the folds in order, then the repaid
+     * ones carry on from where they stopped. Plain round-robin over the file can put every default in
+     * a few folds (a file alternating repaid and defaulted, split two ways, gives each fold only one
+     * outcome), which skews the fold scores and leaves ROC AUC unable to score a fold.
+     */
+    static int[] stratifiedFolds(List<Applicant> data, int folds) {
+        int[] fold = new int[data.size()];
+        int next = 0;
+        for (boolean repaid : new boolean[] {false, true}) {
+            for (int i = 0; i < fold.length; i++) {
+                if (data.get(i).repaid() == repaid) fold[i] = next++ % folds;
+            }
+        }
+        return fold;
     }
 
     private static double mean(double[] v) {
