@@ -107,6 +107,17 @@ ApplicantCsv.write(Path.of("synthetic.csv"), SyntheticApplicants.generate(1_000,
 ```
 Columns are matched by name (ignoring case and surrounding spaces), so their order doesn't matter; `repaid` is `true`/`false` or `1`/`0`, and blank lines are skipped. A file with a missing, unknown or repeated column, a row with the wrong number of values, a value that isn't a number, a fractional number of missed payments, or an applicant that fails the input validation above is refused with an `IOException` naming the line, so a bad row is never trained on. Fields can be wrapped in double quotes, as spreadsheet tools often export them (`"52000","0.18",...`), with `""` for a quote inside one; a missing closing quote or a stray quote is refused with the line. Amounts must still be plain numbers: `"52,000"` is refused with a hint to remove the thousands separators rather than guessed at, since in some locales the comma is the decimal point.
 
+New applications don't have an outcome yet. `ApplicantCsv.readApplications` reads the same format with the `repaid` column left out (if it is there it is read as usual; if not, every `repaid` is `false` and means nothing, so don't train or evaluate on them), with the same validation and line numbers. `ApplicantCsv.writeDecisions` scores each one and writes its details followed by `outcome`, `repay_chance` (0 to 1) and `reasons`, joined with "; ":
+```java
+List<Applicant> applications = ApplicantCsv.readApplications(Path.of("applications.csv"));
+ApplicantCsv.writeDecisions(Path.of("decisions.csv"), scorer, applications);
+```
+```csv
+annual_income,debt_to_income,credit_history_years,missed_payments,loan_amount,outcome,repay_chance,reasons
+29966,0.14,11.9,0,14200,APPROVE,0.8648648648648649,"missed payments is at most 1.50 (applicant: 0); loan / income is above 0.4484 (applicant: 0.47); debt-to-income is at most 0.245 (applicant: 0.14); annual income is above 27,512.5 (applicant: 29,966)"
+```
+The reasons are always quoted, since they contain thousands separators, so spreadsheet tools and the reader above keep them in one column.
+
 ## Run
 ```bash
 mvn -q compile exec:java

@@ -22,6 +22,8 @@ public final class ApplicantCsv {
         "annual_income", "debt_to_income", "credit_history_years", "missed_payments", "loan_amount", "repaid"
     };
 
+    private static final int REPAID = 5;
+
     private ApplicantCsv() {
     }
 
@@ -32,19 +34,61 @@ public final class ApplicantCsv {
      * as an {@link IOException} naming the line.
      */
     public static List<Applicant> read(Path file) throws IOException {
+        return read(file, true);
+    }
+
+    /**
+     * Reads new applications to score, whose outcome isn't known yet. The same as {@link #read}, except that
+     * the {@code repaid} column may be left out; when it is, every applicant's {@code repaid} is {@code false}
+     * and means nothing, so don't train or evaluate on them.
+     */
+    public static List<Applicant> readApplications(Path file) throws IOException {
+        return read(file, false);
+    }
+
+    private static List<Applicant> read(Path file, boolean needOutcome) throws IOException {
         try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String header = in.readLine();
             if (header == null) throw error(1, "file is empty, expected a header line");
-            int[] index = columnIndexes(header);
+            int[] index = columnIndexes(header, needOutcome);
+            int width = (int) Arrays.stream(index).filter(i -> i >= 0).count();
             List<Applicant> out = new ArrayList<>();
             int lineNo = 1;
             for (String line; (line = in.readLine()) != null; ) {
                 lineNo++;
                 if (line.isBlank()) continue;
-                out.add(parse(line, index, lineNo));
+                out.add(parse(line, index, width, lineNo));
             }
             return out;
         }
+    }
+
+    /** Columns {@link #writeDecisions} adds after the applicant details. */
+    public static final String[] DECISION_COLUMNS = {"outcome", "repay_chance", "reasons"};
+
+    /**
+     * Scores each applicant and writes one row per applicant: the applicant details (without {@code repaid}),
+     * then the outcome, the repay chance (0 to 1) and the reasons, joined with "; ". The reasons contain
+     * commas ("annual income is above 25,500"), so they are always quoted, which {@link #fields} and
+     * spreadsheet tools read back as one value.
+     */
+    public static void writeDecisions(Path file, CreditScorer scorer, List<Applicant> applicants) throws IOException {
+        try (BufferedWriter out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+            out.write(String.join(",", Arrays.copyOf(COLUMNS, COLUMNS.length - 1)) + "," + String.join(",", DECISION_COLUMNS));
+            out.write('\n');
+            for (Applicant a : applicants) {
+                CreditScorer.Result r = scorer.assess(a);
+                out.write(num(a.annualIncome()) + "," + num(a.debtToIncome()) + "," + num(a.creditHistoryYears()) + ","
+                        + a.missedPayments() + "," + num(a.loanAmount()) + "," + r.outcome() + "," + r.repayChance() + ","
+                        + quote(String.join("; ", r.reasons())));
+                out.write('\n');
+            }
+        }
+    }
+
+    /** Wraps a value in double quotes, doubling any quote inside it. */
+    static String quote(String value) {
+        return '"' + value.replace("\"", "\"\"") + '"';
     }
 
     /** Writes the applicants with a header line, in the column order of {@link #COLUMNS}. */
@@ -61,7 +105,7 @@ public final class ApplicantCsv {
     }
 
     /** For each entry of {@link #COLUMNS}, the position of that column in the file. */
-    private static int[] columnIndexes(String header) throws IOException {
+    private static int[] columnIndexes(String header, boolean needOutcome) throws IOException {
         String[] names = fields(header.replace("﻿", ""), 1);
         int[] index = new int[COLUMNS.length];
         Arrays.fill(index, -1);
@@ -73,14 +117,14 @@ public final class ApplicantCsv {
             index[c] = i;
         }
         for (int c = 0; c < COLUMNS.length; c++)
-            if (index[c] < 0) throw error(1, "missing column \"" + COLUMNS[c] + "\"");
+            if (index[c] < 0 && (needOutcome || c != REPAID)) throw error(1, "missing column \"" + COLUMNS[c] + "\"");
         return index;
     }
 
-    private static Applicant parse(String line, int[] index, int lineNo) throws IOException {
+    private static Applicant parse(String line, int[] index, int width, int lineNo) throws IOException {
         String[] f = fields(line, lineNo);
-        if (f.length != COLUMNS.length)
-            throw error(lineNo, "expected " + COLUMNS.length + " values but found " + f.length);
+        if (f.length != width)
+            throw error(lineNo, "expected " + width + " values but found " + f.length);
         double income = number(f[index[0]], COLUMNS[0], lineNo);
         double dti = number(f[index[1]], COLUMNS[1], lineNo);
         double history = number(f[index[2]], COLUMNS[2], lineNo);
@@ -88,7 +132,7 @@ public final class ApplicantCsv {
         if (missed != Math.rint(missed) || Math.abs(missed) > Integer.MAX_VALUE)
             throw error(lineNo, "missed_payments must be a whole number, got \"" + f[index[3]].trim() + "\"");
         double loan = number(f[index[4]], COLUMNS[4], lineNo);
-        boolean repaid = repaid(f[index[5]], lineNo);
+        boolean repaid = index[REPAID] >= 0 && repaid(f[index[REPAID]], lineNo);
         try {
             return new Applicant(income, dti, history, (int) missed, loan, repaid);
         } catch (IllegalArgumentException e) {
