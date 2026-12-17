@@ -431,6 +431,75 @@ public class CreditScorer {
         return out;
     }
 
+    /**
+     * One range of repay chances in a stability check.
+     *
+     * @param from          lowest repay chance in the range (inclusive)
+     * @param to            highest repay chance in the range (exclusive, except 1 for the last range)
+     * @param baselineShare share of the baseline applicants given a repay chance in this range
+     * @param currentShare  share of the current applicants given a repay chance in this range
+     * @param contribution  this range's part of the index: (current - baseline) x ln(current / baseline)
+     */
+    public record StabilityBin(double from, double to, double baselineShare, double currentShare, double contribution) { }
+
+    /**
+     * Population Stability Index of the repay chances between two groups of applicants.
+     *
+     * @param psi  0 when both groups spread over the ranges in the same way; grows as they drift apart
+     * @param bins every range, lowest first, with each group's share and its contribution to {@code psi}
+     */
+    public record Stability(double psi, List<StabilityBin> bins) {
+        /** The usual reading: below 0.1 stable, 0.1 to 0.25 a moderate shift, 0.25 or more a major shift. */
+        public String verdict() {
+            return psi < 0.1 ? "stable" : psi < 0.25 ? "moderate shift" : "major shift";
+        }
+    }
+
+    /** Share used in place of an empty range on one side, so the index stays finite. */
+    static final double EMPTY_SHARE = 1e-4;
+
+    /**
+     * Population Stability Index: whether the applicants being scored now still get the same spread of repay
+     * chances as a baseline group, usually the applicants the model was built and checked on. A model is only
+     * as good as its resemblance to the people it is used on, and this needs no outcomes, so it warns about
+     * drift long before defaults come in. Splits 0-100% into {@code bins} equal ranges and adds up
+     * (current share - baseline share) x ln(current share / baseline share). A range empty in both groups adds
+     * nothing; a range empty in only one counts as holding {@link #EMPTY_SHARE} of it. The {@code repaid}
+     * field is ignored.
+     *
+     * @throws IllegalArgumentException if either list is empty or {@code bins} is not between 1 and 100
+     */
+    public Stability stability(List<Applicant> baseline, List<Applicant> current, int bins) {
+        if (baseline == null || baseline.isEmpty()) throw new IllegalArgumentException("Need at least one baseline applicant");
+        if (current == null || current.isEmpty()) throw new IllegalArgumentException("Need at least one current applicant");
+        if (bins < 1 || bins > 100) throw new IllegalArgumentException("Bins must be between 1 and 100, got " + bins);
+        double[] expected = shares(baseline, bins);
+        double[] actual = shares(current, bins);
+        List<StabilityBin> out = new ArrayList<>(bins);
+        double psi = 0;
+        for (int b = 0; b < bins; b++) {
+            double contribution = 0;
+            if (expected[b] > 0 || actual[b] > 0) {
+                double e = Math.max(expected[b], EMPTY_SHARE), a = Math.max(actual[b], EMPTY_SHARE);
+                contribution = (a - e) * Math.log(a / e);
+            }
+            psi += contribution;
+            out.add(new StabilityBin((double) b / bins, (double) (b + 1) / bins, expected[b], actual[b], contribution));
+        }
+        return new Stability(psi, out);
+    }
+
+    /** Share of the applicants whose repay chance falls in each of {@code bins} equal ranges. */
+    private double[] shares(List<Applicant> data, int bins) {
+        double[] share = new double[bins];
+        for (Applicant a : data) {
+            double p = tree.predictProbability(a.features());
+            share[Math.min(bins - 1, (int) Math.floor(p * bins))]++;
+        }
+        for (int b = 0; b < bins; b++) share[b] /= data.size();
+        return share;
+    }
+
     /** Tie-aware AUC from ranks (Mann-Whitney U); tied scores share their average rank. */
     static double rocAuc(double[] scores, boolean[] positive) {
         int n = scores.length;

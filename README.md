@@ -30,6 +30,16 @@ The Brier score is one number; `scorer.calibration(applicants, bins)` shows wher
 ```
 Every range is returned, lowest first; an empty one has 0 applicants and `NaN` rates. A repay chance of exactly 100% goes in the top range. It refuses an empty list and fewer than 1 or more than 100 bins. On the data the tree was trained on, every range matches exactly, since each leaf predicts its own training repayment rate, so check it on applicants the model hasn't seen.
 
+## Watching for drift
+A model is trained once and then used on new applicants for months, and it is only as good as their resemblance to the people it learned from. A new marketing channel or a downturn can change who applies long before the defaults show it. `scorer.stability(baseline, current, bins)` gives the Population Stability Index of the repay chances, the check credit teams run for this: it splits 0–100% into `bins` equal ranges and adds up (current share − baseline share) × ln(current share ÷ baseline share). It needs no outcomes (`repaid` is ignored), so it can be run on this month's applications straight away:
+```java
+CreditScorer.Stability s = scorer.stability(trainingApplicants, thisMonth, 10);
+s.psi();     // 0 when both groups spread the same way
+s.verdict(); // "stable" below 0.1, "moderate shift" up to 0.25, "major shift" from 0.25
+s.bins();    // each range's baseline share, current share and contribution, to see where it moved
+```
+A range empty in both groups adds nothing; one empty in only one group counts as holding 0.01% of it, so the index stays finite. Swapping the two groups gives the same index. On the demo data the training and unseen applicants come from the same population and score 0.0012. It refuses an empty list on either side and fewer than 1 or more than 100 bins.
+
 ## Input validation
 Applications that cannot describe a real person are rejected with an `IllegalArgumentException` instead of being scored:
 - annual income must be positive (the model uses loan / income, which is undefined at zero);
@@ -101,7 +111,7 @@ Columns are matched by name (ignoring case and surrounding spaces), so their ord
 ```bash
 mvn -q compile exec:java
 ```
-Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC, Gini and KS, the Brier score and skill, a calibration table, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, the most profitable approve cut-off, and three example decisions with reasons and, when not approved, what would change the decision.
+Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC, Gini and KS, the Brier score and skill, a calibration table, the population stability index between training and unseen applicants, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, the most profitable approve cut-off, and three example decisions with reasons and, when not approved, what would change the decision.
 
 ## Test
 ```bash
