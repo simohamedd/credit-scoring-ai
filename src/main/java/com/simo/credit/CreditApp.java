@@ -38,6 +38,9 @@ public class CreditApp {
             System.out.printf("  %3.0f-%3.0f%%  %5d applicants  predicted %5.1f%%  repaid %5.1f%%%n",
                     100 * bin.from(), 100 * bin.to(), bin.applicants(), 100 * bin.meanRepayChance(), 100 * bin.repaidRate());
         }
+        CreditScorer.Stability stability = scorer.stability(train, test, 10);
+        System.out.printf("Population stability index, training vs unseen applicants: %.4f (%s; 0.1 or more is worth a look, 0.25 or more is a major shift)%n",
+                stability.psi(), stability.verdict());
         System.out.println();
         System.out.printf("The model learned %d rules. The top three levels:%n", scorer.tree().leaves());
         System.out.println(scorer.tree().describe(3));
