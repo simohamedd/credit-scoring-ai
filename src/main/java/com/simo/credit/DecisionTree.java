@@ -97,7 +97,7 @@ public class DecisionTree {
                 if (score < bestScore - 1e-12) {
                     bestScore = score;
                     bestFeature = f;
-                    bestThreshold = (here + next) / 2;
+                    bestThreshold = splitPoint(here, next);
                 }
             }
         }
@@ -124,6 +124,17 @@ public class DecisionTree {
         for (int f = 0; f < row.length; f++)
             if (!Double.isFinite(row[f]))
                 throw new IllegalArgumentException("Missing or infinite " + featureNames[f] + ": " + row[f]);
+    }
+
+    /**
+     * A cut-off that sends {@code here} left and {@code next} right: halfway between them when there
+     * is room. Halving each value first keeps the sum from overflowing to Infinity for huge values.
+     * Neighbouring doubles have nothing in between, and their midpoint can round up to {@code next},
+     * which would send every row left and leave an empty leaf; {@code here} itself is used then.
+     */
+    static double splitPoint(double here, double next) {
+        double mid = here / 2 + next / 2;
+        return mid >= here && mid < next ? mid : here;
     }
 
     static double gini(int pos, int n) {
