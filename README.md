@@ -12,6 +12,15 @@ Decides whether to approve a loan using a decision tree written from scratch in 
 4. **Decision:** `CreditScorer` turns the predicted repay chance into **Approve** (75% or more), **Refer** to a human (50–75%) or **Decline**.
 5. **Explanation:** for each applicant, the rules followed, for example "missed payments is above 1.50 (applicant: 3)". When the tree splits on the same detail more than once on the way down, those splits are merged into one range, so each detail is mentioned once: "missed payments is above 2.50 and at most 3.50 (applicant: 3)" rather than three separate rules. Cut-offs are printed exactly (up to four decimals), since the tree places them halfway between data values: "debt-to-income is above 0.265 (applicant: 0.27)", never "above 0.27 (applicant: 0.27)". The applicant's value keeps its usual format unless it needs more decimals to sit visibly on the right side of the cut-off.
 6. **Feature importance:** `DecisionTree.featureImportances()` ranks the applicant details by how much the model relies on them overall (Gini importance: the impurity each feature's splits remove, weighted by how many applicants reach them, as a share of the total). Shares sum to 1; a feature the tree never splits on scores 0.
+   Gini importance is worked out on the training data as the tree is built, so it can credit a detail for splits that only fit noise. `scorer.permutationImportance(applicants, repeats, seed)` checks the model on applicants whose outcome is known, ideally ones it hasn't seen: for each detail it shuffles that detail's values between the applicants and reports how much ROC AUC drops, averaged over `repeats` shuffles, biggest drop first. A detail the tree never splits on scores exactly 0, and a score near or below 0 means the model gets nothing from it on that data. The same seed gives the same result. On the demo test set:
+   ```
+   missed payments           0.252
+   loan / income             0.060
+   debt-to-income            0.058
+   credit history (years)    0.042
+   annual income             0.014
+   ```
+   It needs both repaid and defaulted loans and between 1 and 1,000 repeats.
 
 ## Measuring the ranking
 Accuracy only checks decisions at a 50% repay chance, but the lending policy can put its cut-offs anywhere. `scorer.rocAuc(applicants)` measures how well the repay chances rank the people who repaid above those who defaulted, whatever the cut-off: 0.5 is a coin toss and 1 is perfect. `scorer.gini(applicants)` gives the same thing as the Gini coefficient (2 × AUC − 1) that credit teams usually quote. Everyone in the same leaf gets the same repay chance, so a repaid/defaulted pair with equal chances counts as half a correct ranking. Both need at least one repaid and one defaulted loan, and throw an `IllegalArgumentException` otherwise.
@@ -122,7 +131,7 @@ The reasons are always quoted, since they contain thousands separators, so sprea
 ```bash
 mvn -q compile exec:java
 ```
-Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC, Gini and KS, the Brier score and skill, a calibration table, the population stability index between training and unseen applicants, the learned rules, the feature-importance ranking, how the default and a cautious policy split the test applicants, the most profitable approve cut-off, and three example decisions with reasons and, when not approved, what would change the decision.
+Prints the cross-validation Brier score for each depth, test accuracy against a simple baseline, ROC AUC, Gini and KS, the Brier score and skill, a calibration table, the population stability index between training and unseen applicants, the learned rules, the feature-importance ranking and the permutation importance on unseen applicants, how the default and a cautious policy split the test applicants, the most profitable approve cut-off, and three example decisions with reasons and, when not approved, what would change the decision.
 
 ## Test
 ```bash

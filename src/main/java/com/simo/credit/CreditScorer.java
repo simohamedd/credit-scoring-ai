@@ -9,9 +9,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Random;
 
 /** Wraps the decision tree as a lending decision: approve, refer to a human, or decline. */
 public class CreditScorer {
@@ -331,6 +333,65 @@ public class CreditScorer {
             repaid[i] = data.get(i).repaid();
         }
         return rocAuc(scores, repaid);
+    }
+
+    /**
+     * Permutation importance on applicants whose outcome is known: for each applicant detail, how much the
+     * ROC AUC drops when that detail's values are shuffled between the applicants, breaking its link with
+     * the outcome while keeping its spread. The drop is averaged over {@code repeats} shuffles, and details
+     * are listed with the biggest drop first. Unlike {@link DecisionTree#featureImportances()}, which is
+     * worked out on the training data while the tree is built, this measures what the model relies on for
+     * applicants it hasn't seen. A detail the tree never splits on scores exactly 0; a negative score means
+     * shuffling it happened to help, so the model gets nothing from it on this data. The same seed always
+     * gives the same result.
+     *
+     * @throws IllegalArgumentException if the list is empty, doesn't contain both repaid and defaulted loans,
+     *                                  or {@code repeats} is not between 1 and 1,000
+     */
+    public Map<String, Double> permutationImportance(List<Applicant> data, int repeats, long seed) {
+        requireData(data);
+        if (repeats < 1 || repeats > 1000)
+            throw new IllegalArgumentException("Repeats must be between 1 and 1,000, got " + repeats);
+        int n = data.size();
+        double[][] rows = new double[n][];
+        boolean[] repaid = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            rows[i] = data.get(i).features();
+            repaid[i] = data.get(i).repaid();
+        }
+        double base = rocAuc(scores(rows), repaid);
+        String[] names = tree.featureNames();
+        double[] drop = new double[names.length];
+        Random random = new Random(seed);
+        for (int f = 0; f < names.length; f++) {
+            double[] original = new double[n];
+            for (int i = 0; i < n; i++) original[i] = rows[i][f];
+            for (int r = 0; r < repeats; r++) {
+                double[] shuffled = original.clone();
+                for (int i = n - 1; i > 0; i--) {
+                    int j = random.nextInt(i + 1);
+                    double t = shuffled[i];
+                    shuffled[i] = shuffled[j];
+                    shuffled[j] = t;
+                }
+                for (int i = 0; i < n; i++) rows[i][f] = shuffled[i];
+                drop[f] += base - rocAuc(scores(rows), repaid);
+            }
+            for (int i = 0; i < n; i++) rows[i][f] = original[i];
+            drop[f] /= repeats;
+        }
+        Integer[] order = new Integer[names.length];
+        for (int f = 0; f < order.length; f++) order[f] = f;
+        Arrays.sort(order, (a, b) -> Double.compare(drop[b], drop[a]));
+        Map<String, Double> out = new LinkedHashMap<>();
+        for (int f : order) out.put(names[f], drop[f] == 0 ? 0.0 : drop[f]);
+        return out;
+    }
+
+    private double[] scores(double[][] rows) {
+        double[] s = new double[rows.length];
+        for (int i = 0; i < rows.length; i++) s[i] = tree.predictProbability(rows[i]);
+        return s;
     }
 
     /** Gini coefficient, the usual credit-industry form of AUC: 2 x AUC - 1, from 0 (random) to 1 (perfect). */
