@@ -48,6 +48,9 @@ public class CreditApp {
         System.out.println("What the model relies on most (share of impurity removed by its splits):");
         scorer.tree().featureImportances().forEach((name, share) ->
                 System.out.printf("  %-24s %5.1f%%%n", name, 100 * share));
+        System.out.println("Drop in ROC AUC on the unseen applicants when each detail is shuffled (permutation importance):");
+        scorer.permutationImportance(test, 5, 1).forEach((name, drop) ->
+                System.out.printf("  %-24s %6.3f%n", name, drop));
         System.out.println();
 
         System.out.println("How the policy splits the unseen applicants:");
