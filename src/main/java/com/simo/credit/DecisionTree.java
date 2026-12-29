@@ -265,6 +265,115 @@ public class DecisionTree {
     }
 
     /**
+     * A copy of this tree after minimal cost-complexity pruning, the pruning step of CART. Each split is
+     * charged {@code alpha} per extra leaf it creates, against the Gini impurity it removes on the training
+     * data (each node's impurity weighted by its share of the training rows). The weakest split, the one
+     * removing the least impurity per extra leaf, is turned back into a leaf, again and again, while that
+     * cost is at most {@code alpha}. 0 only removes splits that remove no impurity at all; the values from
+     * {@link #pruningAlphas()} are where the tree gets smaller. Feature importances are worked out again from
+     * the splits that are left. This tree is not changed.
+     */
+    public DecisionTree pruned(double alpha) {
+        if (!(alpha >= 0) || Double.isInfinite(alpha))
+            throw new IllegalArgumentException("Pruning strength must be a finite number of at least 0, got " + alpha);
+        DecisionTree copy = new DecisionTree(maxDepth, minSamplesLeaf);
+        copy.featureNames = featureNames().clone();
+        copy.root = copy(root);
+        for (Node weakest = weakestLink(copy.root); weakest != null && linkCost(weakest, copy.root.samples) <= alpha + 1e-15;
+                weakest = weakestLink(copy.root)) {
+            collapse(weakest);
+        }
+        copy.impurityDecrease = new double[featureNames.length];
+        copy.addImpurityDecrease(copy.root);
+        return copy;
+    }
+
+    /**
+     * The pruning strengths at which {@link #pruned} removes another split, smallest first, ending with the one
+     * that leaves only the root. Pruning with a value between two of them gives the same tree as the lower one,
+     * so these are the only strengths worth trying, for instance with cross-validation. Empty for a single leaf.
+     */
+    public double[] pruningAlphas() {
+        Node n = copy(root());
+        List<Double> alphas = new ArrayList<>();
+        double last = 0;
+        for (Node weakest = weakestLink(n); weakest != null; weakest = weakestLink(n)) {
+            double cost = Math.max(last, linkCost(weakest, n.samples));
+            if (alphas.isEmpty() || cost > last + 1e-15) alphas.add(cost);
+            last = cost;
+            collapse(weakest);
+        }
+        return alphas.stream().mapToDouble(Double::doubleValue).toArray();
+    }
+
+    private static Node copy(Node n) {
+        Node c = new Node();
+        c.feature = n.feature;
+        c.threshold = n.threshold;
+        c.positiveRate = n.positiveRate;
+        c.samples = n.samples;
+        if (!n.isLeaf()) {
+            c.left = copy(n.left);
+            c.right = copy(n.right);
+        }
+        return c;
+    }
+
+    private static void collapse(Node n) {
+        n.feature = -1;
+        n.threshold = 0;
+        n.left = n.right = null;
+    }
+
+    /** The split whose subtree removes the least impurity per extra leaf, the shallowest first on a tie; null for a leaf. */
+    private static Node weakestLink(Node root) {
+        if (root.isLeaf()) return null;
+        Node best = null;
+        double bestCost = Double.POSITIVE_INFINITY;
+        List<Node> level = List.of(root);
+        while (!level.isEmpty()) {
+            List<Node> next = new ArrayList<>();
+            for (Node n : level) {
+                if (n.isLeaf()) continue;
+                double cost = linkCost(n, root.samples);
+                if (cost < bestCost - 1e-15) {
+                    bestCost = cost;
+                    best = n;
+                }
+                next.add(n.left);
+                next.add(n.right);
+            }
+            level = next;
+        }
+        return best;
+    }
+
+    /** (impurity as a leaf - impurity of its leaves) / (leaves - 1), with impurities weighted by share of all rows. */
+    private static double linkCost(Node n, int total) {
+        return (weightedGini(n, total) - leafImpurity(n, total)) / (leaves(n) - 1);
+    }
+
+    private static double leafImpurity(Node n, int total) {
+        return n.isLeaf() ? weightedGini(n, total) : leafImpurity(n.left, total) + leafImpurity(n.right, total);
+    }
+
+    private static double weightedGini(Node n, int total) {
+        return (double) n.samples / total * 2 * n.positiveRate * (1 - n.positiveRate);
+    }
+
+    /** The same impurity decrease {@link #build} records for each split, rebuilt from the stored nodes. */
+    private void addImpurityDecrease(Node n) {
+        if (n.isLeaf()) return;
+        impurityDecrease[n.feature] += n.samples * gini(n) - n.left.samples * gini(n.left) - n.right.samples * gini(n.right);
+        addImpurityDecrease(n.left);
+        addImpurityDecrease(n.right);
+    }
+
+    private static double gini(Node n) {
+        return 2 * n.positiveRate * (1 - n.positiveRate);
+    }
+
+    /**
      * Writes the fitted tree as plain text: settings, feature names, importances, then the nodes in
      * pre-order. Numbers are written in full so {@link #read} rebuilds exactly the same tree.
      */
