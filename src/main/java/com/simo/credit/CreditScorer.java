@@ -109,6 +109,14 @@ public class CreditScorer {
         return new CreditScorer(tree, approveAt, referAt);
     }
 
+    /**
+     * The same lending policy on a smaller tree: {@link DecisionTree#pruned} with the given strength. Fewer rules
+     * are easier to explain and often generalise as well; check the result on applicants the model hasn't seen.
+     */
+    public CreditScorer pruned(double alpha) {
+        return new CreditScorer(tree.pruned(alpha), approveAt, referAt);
+    }
+
     /** Saves the trained model and this scorer's cut-offs to a text file, so it can be loaded without retraining. */
     public void save(Path file) throws IOException {
         try (BufferedWriter out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {

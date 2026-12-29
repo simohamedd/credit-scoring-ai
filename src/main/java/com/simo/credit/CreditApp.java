@@ -45,6 +45,10 @@ public class CreditApp {
         System.out.printf("The model learned %d rules. The top three levels:%n", scorer.tree().leaves());
         System.out.println(scorer.tree().describe(3));
 
+        CreditScorer pruned = scorer.pruned(0.0002);
+        System.out.printf("Pruned with cost-complexity 0.0002: %d rules, Brier score %.4f on unseen applicants (unpruned %.4f)%n%n",
+                pruned.tree().leaves(), pruned.brierScore(test), scorer.brierScore(test));
+
         System.out.println("What the model relies on most (share of impurity removed by its splits):");
         scorer.tree().featureImportances().forEach((name, share) ->
                 System.out.printf("  %-24s %5.1f%%%n", name, 100 * share));
